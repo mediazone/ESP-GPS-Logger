@@ -168,6 +168,8 @@ class Alfa_speed{
     Alfa_speed(int alfa_radius);//constructor
     //float Alfa_speed::Update_alfa(GPS_speed M)
     float Update_Alfa(GPS_speed M);   //update function every GPS-sample
+    double best_loop(int set_distance_m,int32_t *dist_out);//fastest loop from 100 m up to the set distance
+    int alfa_min_distance;//shortest loop that counts (m), twice the alfa radius
     void Reset_stats(void); //reset all stats to 0
     double straight_dist_square;
     double alfa_speed;

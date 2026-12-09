@@ -436,6 +436,41 @@ float GPS_time::Update_speed(int actual_run){
 
 Alfa_speed::Alfa_speed(int alfa_radius){
     alfa_circle_square=alfa_radius*alfa_radius;//to avoid sqrt calculation !!
+    alfa_min_distance=2*alfa_radius;//shortest loop that counts: twice the gate (100 m)
+}
+/* The fastest loop that ends at the newest sample: every start from the
+ * shortest loop (twice the gate, 100 m) up to the set distance (250 or 500 m)
+ * is tried, not only the longest one. Same speed as m_speed_alfa (the sum of
+ * the Doppler speeds over the number of samples), same gate (start sample to
+ * newest sample within the alfa circle). Walking back the window only gets
+ * longer and, at most the set distance over more samples, never faster than
+ * set distance / samples: once that is no better than the best so far, stop.
+ * Returns 0 when no loop qualifies; *dist_out is the sum of gSpeed (mm/s). */
+double Alfa_speed::best_loop(int set_distance_m,int32_t *dist_out){
+  const int64_t max_dist=(int64_t)set_distance_m*1000*config.sample_rate;
+  const int64_t min_dist=(int64_t)alfa_min_distance*1000*config.sample_rate;
+  const double lat_j=_lat[index_GPS%BUFFER_ALFA];
+  const double long_j=_long[index_GPS%BUFFER_ALFA];
+  const double cos_j=cos(DEG2RAD*lat_j);
+  double best=0;
+  int64_t sum=0;
+  for(int k=index_GPS;k>=0&&(index_GPS-k)<BUFFER_ALFA-1;k--){
+    sum+=_gSpeed[k%BUFFER_SIZE];
+    if(sum>max_dist) break;
+    int n=index_GPS-k+1;
+    if(sum<min_dist) continue;
+    if((double)max_dist/n<=best) break;
+    double speed=(double)sum/n;
+    if(speed<=best) continue;
+    double d_lat=lat_j-_lat[k%BUFFER_ALFA];
+    double d_long=cos_j*(long_j-_long[k%BUFFER_ALFA]);
+    if((d_lat*d_lat+d_long*d_long)*111195.0*111195.0<alfa_circle_square){
+      best=speed;
+      *dist_out=(int32_t)sum;
+      straight_dist_square=(d_lat*d_lat+d_long*d_long)*111195.0*111195.0;
+      }
+    }
+  return best;
 }
 /*
  * Opgelet, hier moet de afgelegde afstand kleiner zijn dan 500 m! daarom extra variable in GPS_speed voorzien, m_speed_alfa !!!
@@ -444,10 +479,10 @@ float Alfa_speed::Update_Alfa(GPS_speed M){
   //nu de absolute afstfloat Alfa_speed::Alfa_update(GPS_speed M)and berekenen tussen het beginpunt en het eindpunt van de 250m afstand, indien < 50m is dit een alfa !!!
   //opgelet, dit wordt berekend in meter, daarom alfa_circle ook in m !!
   //was (M.m_index-1), moet (M.m_index+1)
-  straight_dist_square= (pow((_lat[index_GPS%BUFFER_ALFA]-_lat[(M.m_index+1)%BUFFER_ALFA]),2)+pow(cos(DEG2RAD*_lat[index_GPS%BUFFER_ALFA])*(_long[index_GPS%BUFFER_ALFA]-_long[(M.m_index+1)%BUFFER_ALFA]),2))*111195*111195;//was 111120
-  if(straight_dist_square<alfa_circle_square){
-    alfa_speed=M.m_speed_alfa;
-    if(M.m_sample>=BUFFER_ALFA) alfa_speed=0;//overflow vermijden bij lage snelheden
+  //every loop from 100 m up to the set distance counts, the fastest wins (was: only the longest window)
+  int32_t loop_dist=0;
+  alfa_speed=best_loop(M.m_set_distance,&loop_dist);
+  if(alfa_speed>0){
     if(alfa_speed>alfa_speed_max){
           alfa_speed_max=alfa_speed;
           real_distance[0]=(int)straight_dist_square;
@@ -458,7 +493,7 @@ float Alfa_speed::Update_Alfa(GPS_speed M){
           this_run[0]=alfa_counter;//was alfa_count
           avg_speed[0]=alfa_speed_max; 
           message_nr[0]=nav_pvt_message;
-          alfa_distance[0]=M.m_distance_alfa/config.sample_rate;
+          alfa_distance[0]=loop_dist/config.sample_rate;
           }
     }
   //if((alfa_speed_max>0.0f)&(straight_dist_square>(alfa_circle_square*1.4))){//alfa max gaat pas op 0 indien 500 m na de gijp, rechte afstand na de gijp
